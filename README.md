@@ -65,6 +65,8 @@ User=pi
 WorkingDirectory=/home/pi/alarm_clock
 EnvironmentFile=-/home/pi/alarm_clock/alarm-clock.env
 Environment=PYTHONUNBUFFERED=1
+# The desktop's PulseAudio holds the speaker, so play through it.
+Environment=XDG_RUNTIME_DIR=/run/user/1000
 ExecStart=/home/pi/alarm_clock/venv/bin/python /home/pi/alarm_clock/alarm_clock.py
 Restart=always
 RestartSec=5

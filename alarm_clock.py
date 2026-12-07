@@ -408,7 +408,7 @@ def _get_alsa_volume():
 def _set_alsa_volume(pct: int):
     try:
         subprocess.run(
-            ["amixer", "sset", ALSA_MIXER, f"{max(0, min(100, pct))}%"],
+            ["amixer", "sset", ALSA_MIXER, f"{max(0, min(100, pct))}%", "unmute"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
         )
     except Exception:
