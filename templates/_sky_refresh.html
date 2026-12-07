@@ -1,0 +1,21 @@
+{# Keeps the time-of-day theme and the sunrise/sunset card current on a page left open. #}
+<script>
+(function () {
+  function refreshSky() {
+    if (document.hidden) return;
+    fetch(location.href)
+      .then(r => r.text())
+      .then(html => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const tod = doc.documentElement.dataset.tod;
+        if (tod) document.documentElement.dataset.tod = tod;
+        const fresh = doc.querySelector('.today-overview-card');
+        const old = document.querySelector('.today-overview-card');
+        if (fresh && old) old.replaceWith(fresh);
+      })
+      .catch(() => {});
+  }
+  setInterval(refreshSky, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', refreshSky);
+})();
+</script>

@@ -83,6 +83,8 @@ sudo systemctl enable --now alarm-clock
 
 The dashboard (desktop sidebar and top of the mobile view) has a **Lights** card with an on/off button for each smart device. Control is local over your LAN.
 
+Under **Schedules** in that card you can turn a light on or off at a set time on chosen days (none checked means every day). Schedules are saved in `light_schedules.json` and run by the same scheduler as alarms.
+
 1. Copy `lights.example.json` to `lights.json` and fill in your devices. `lights.json` is git-ignored because it holds device keys.
    * `tuya`: needs `device_id`, `ip` and `local_key` (from `tinytuya wizard`). Leave `version` as `null` to auto-detect.
    * `kasa`: needs `ip`. Newer firmware (KLAP) also needs your TP-Link login.
@@ -119,6 +121,8 @@ Modify default settings using environment variables:
 | `ALARM_TONE_FREQ` | `880` | Default tone frequency (Hz) |
 | `ALARM_TONE_DURATION` | `1.0` | Default tone clip length (sec) |
 | `ALARM_FADE_START_PCT` | `10` | Starting volume % for fade-in ramps |
+| `ALARM_LAT` / `ALARM_LON` | *(guessed from your IP)* | Location for sunrise, sunset and weather. Set both to skip the IP lookup |
+| `ALARM_TZ` | `UTC` | Time zone for that location, e.g. `America/Chicago`. Only used with `ALARM_LAT`/`ALARM_LON` |
 
 ## Project layout
 

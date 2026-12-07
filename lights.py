@@ -179,6 +179,18 @@ def all_states() -> list[dict]:
     return [results.get(l.id) or _entry(l, error="timed out") for l in _lights.values()]
 
 
+def names() -> dict[str, str]:
+    return {l.id: l.name for l in _lights.values()}
+
+
+def set_state(light_id: str, on: bool) -> dict:
+    light = _lights[light_id]
+    try:
+        return _entry(light, on=light.set_state(on))
+    except Exception as e:
+        return _entry(light, error=str(e))
+
+
 def toggle(light_id: str) -> dict:
     light = _lights.get(light_id)
     if light is None:
