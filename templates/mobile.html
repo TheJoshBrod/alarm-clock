@@ -965,13 +965,6 @@ function updateClock() {
   const mm  = String(now.getMinutes()).padStart(2, '0');
   const heroTime = document.getElementById('hero-time');
   if (heroTime) heroTime.textContent = hh + ':' + mm;
-  const h = now.getHours();
-  let tod;
-  if      (h >= 5  && h < 8)  tod = 'dawn';
-  else if (h >= 8  && h < 17) tod = 'day';
-  else if (h >= 17 && h < 20) tod = 'dusk';
-  else                         tod = 'night';
-  document.documentElement.dataset.tod = tod;
 }
 (function scheduleClock() {
   updateClock();
@@ -980,5 +973,6 @@ function updateClock() {
   setTimeout(() => { updateClock(); setInterval(updateClock, 60000); }, msToNextMinute);
 })();
 </script>
+{% include "_sky_refresh.html" %}
 </body>
 </html>

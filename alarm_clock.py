@@ -32,6 +32,7 @@ import lights
 BASE_DIR = Path(__file__).resolve().parent
 AUDIO_DIR = BASE_DIR / "audio"
 ALARMS_FILE = BASE_DIR / "alarms.json"
+SCHEDULES_FILE = BASE_DIR / "light_schedules.json"
 AUDIO_META_FILE = BASE_DIR / "audio_meta.json"
 LOCATION_CACHE_FILE = BASE_DIR / "location_cache.json"
 WEATHER_CACHE_FILE = BASE_DIR / "weather_cache.json"
@@ -45,6 +46,9 @@ TONE_DURATION = float(os.environ.get("ALARM_TONE_DURATION", "1.0"))
 TONE_SAMPLE_RATE = int(os.environ.get("ALARM_TONE_SAMPLE_RATE", "44100"))
 FADE_START_PCT = int(os.environ.get("ALARM_FADE_START_PCT", "10"))
 ALARM_PASSWORD = os.environ.get("ALARM_PASSWORD", "")
+ALARM_LAT = os.environ.get("ALARM_LAT", "")
+ALARM_LON = os.environ.get("ALARM_LON", "")
+ALARM_TZ = os.environ.get("ALARM_TZ", "UTC")
 
 
 def _load_secret_key() -> bytes:
@@ -66,6 +70,7 @@ app.config.update(
 _state_lock = threading.Lock()
 _alarms = []
 _last_fired = {}
+_schedules = []
 
 _alarm_active = threading.Event()
 _active_proc = None
@@ -112,6 +117,20 @@ def save_alarms():
     tmp.replace(ALARMS_FILE)
 
 
+def load_schedules():
+    global _schedules
+    if SCHEDULES_FILE.exists():
+        with SCHEDULES_FILE.open() as f:
+            _schedules = json.load(f)
+
+
+def save_schedules():
+    tmp = SCHEDULES_FILE.with_suffix(".tmp")
+    with tmp.open("w") as f:
+        json.dump(_schedules, f, indent=2)
+    tmp.replace(SCHEDULES_FILE)
+
+
 def load_audio_meta():
     global _audio_meta
     if AUDIO_META_FILE.exists():
@@ -129,6 +148,8 @@ def save_audio_meta():
 
 
 def fetch_location() -> dict | None:
+    if ALARM_LAT and ALARM_LON:
+        return {"lat": float(ALARM_LAT), "lon": float(ALARM_LON), "tz": ALARM_TZ}
     if LOCATION_CACHE_FILE.exists():
         try:
             with LOCATION_CACHE_FILE.open() as f:
@@ -450,6 +471,14 @@ def silence_alarm():
     print("Alarm silenced.")
 
 
+def run_light_schedule(sched):
+    try:
+        result = lights.set_state(sched["light_id"], sched["action"] == "on")
+    except KeyError:
+        result = "unknown light"
+    print(f"Light schedule {sched['id']} ({sched['time']} {sched['light_id']} {sched['action']}): {result}")
+
+
 def scheduler_loop():
     while True:
         try:
@@ -473,6 +502,18 @@ def scheduler_loop():
                     continue
                 _last_fired[alarm["id"]] = minute_key
                 trigger_alarm(alarm)
+
+            with _state_lock:
+                schedules = list(_schedules)
+
+            for sched in schedules:
+                if not sched.get("enabled", True) or sched["time"] != hhmm or day_idx not in sched["days"]:
+                    continue
+                key = "schedule-" + sched["id"]
+                if _last_fired.get(key) == minute_key:
+                    continue
+                _last_fired[key] = minute_key
+                threading.Thread(target=run_light_schedule, args=(sched,), daemon=True).start()
         except Exception as e:
             print(f"Scheduler error: {e}")
         time.sleep(1)
@@ -530,6 +571,26 @@ def _parse_days(values) -> list[int]:
     return days or list(range(7))
 
 
+def _hhmm_minutes(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def _time_of_day(now: datetime, sunrise_hhmm: str | None, sunset_hhmm: str | None) -> str:
+    if not (sunrise_hhmm and sunset_hhmm):
+        h = now.hour
+        return "dawn" if 5 <= h < 8 else "day" if 8 <= h < 17 else "dusk" if 17 <= h < 20 else "night"
+    minute = now.hour * 60 + now.minute
+    sunrise, sunset = _hhmm_minutes(sunrise_hhmm), _hhmm_minutes(sunset_hhmm)
+    if sunrise - 30 <= minute < sunrise + 60:
+        return "dawn"
+    if sunrise + 60 <= minute < sunset - 60:
+        return "day"
+    if sunset - 60 <= minute < sunset + 30:
+        return "dusk"
+    return "night"
+
+
 def _same_origin() -> bool:
     # No Origin or Referer means the request didn't come from a web page.
     source = request.headers.get("Origin") or request.headers.get("Referer")
@@ -571,16 +632,8 @@ def index():
 
     now = datetime.now()
     h = now.hour
-    if 5 <= h < 8:
-        tod = "dawn"
-    elif 8 <= h < 17:
-        tod = "day"
-    elif 17 <= h < 20:
-        tod = "dusk"
-    else:
-        tod = "night"
-
     astro = compute_astro_data(_location)
+    tod = _time_of_day(now, astro.get("sunrise_hhmm"), astro.get("sunset_hhmm"))
     weather_forecast = fetch_weather(_location)
     
     sun_x, sun_y = 20, 23
@@ -611,6 +664,7 @@ def index():
         sun_y=sun_y,
         moon_x=moon_x,
         moon_y=moon_y,
+        light_names=lights.names(),
         **astro
     )
 
@@ -832,6 +886,78 @@ def lights_toggle(light_id):
         return jsonify({"error": "Unknown light"}), 404
 
 
+def _schedules_response():
+    with _state_lock:
+        schedules = sorted(_schedules, key=lambda s: s["time"])
+    return jsonify({"lights": lights.names(), "schedules": schedules})
+
+
+def _schedule_from_form() -> dict:
+    light_id = request.form.get("light_id", "")
+    action = request.form.get("action", "")
+    time_str = request.form.get("time", "").strip()
+    if light_id not in lights.names():
+        raise ValueError("Unknown light")
+    if action not in ("on", "off"):
+        raise ValueError("Action must be on or off")
+    try:
+        datetime.strptime(time_str, "%H:%M")
+    except ValueError:
+        raise ValueError("Time must be HH:MM")
+    return {"light_id": light_id, "action": action, "time": time_str,
+            "days": _parse_days(request.form.getlist("days"))}
+
+
+@app.route("/schedules")
+def schedules_list():
+    return _schedules_response()
+
+
+@app.route("/schedules", methods=["POST"])
+def create_schedule():
+    try:
+        sched = _schedule_from_form()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    sched.update(id=uuid.uuid4().hex[:8], enabled=True)
+    with _state_lock:
+        _schedules.append(sched)
+        save_schedules()
+    return _schedules_response()
+
+
+@app.route("/schedules/<sched_id>/edit", methods=["POST"])
+def edit_schedule(sched_id):
+    try:
+        fields = _schedule_from_form()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    with _state_lock:
+        for s in _schedules:
+            if s["id"] == sched_id:
+                s.update(fields)
+        save_schedules()
+    return _schedules_response()
+
+
+@app.route("/schedules/<sched_id>/toggle", methods=["POST"])
+def toggle_schedule(sched_id):
+    with _state_lock:
+        for s in _schedules:
+            if s["id"] == sched_id:
+                s["enabled"] = not s.get("enabled", True)
+        save_schedules()
+    return _schedules_response()
+
+
+@app.route("/schedules/<sched_id>/delete", methods=["POST"])
+def delete_schedule(sched_id):
+    with _state_lock:
+        _schedules[:] = [s for s in _schedules if s["id"] != sched_id]
+        save_schedules()
+    return _schedules_response()
+
+
 def get_local_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -846,6 +972,7 @@ def main():
     load_alarms()
     load_audio_meta()
     lights.load()
+    load_schedules()
     _location = fetch_location()
     if not ALARM_PASSWORD:
         print("WARNING: ALARM_PASSWORD is not set, so anyone on your network can use the web UI.")

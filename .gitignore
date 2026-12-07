@@ -4,6 +4,7 @@ audio_meta.json
 location_cache.json
 weather_cache.json
 lights.json
+light_schedules.json
 alarm-clock.env
 secret_key
 venv/

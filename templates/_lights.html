@@ -23,11 +23,63 @@
 .light-btn.err .light-state { color: var(--danger); }
 .light-btn.busy { opacity: .6; pointer-events: none; }
 .lights-empty { font-size: .8rem; color: var(--ink-dim); }
+
+.sched { margin-top: .7rem; border-top: 1px solid var(--border); padding-top: .55rem; }
+.sched summary { cursor: pointer; font-size: .74rem; font-weight: 700; color: var(--ink-dim);
+  letter-spacing: .06em; text-transform: uppercase; list-style: none; }
+.sched summary::-webkit-details-marker { display: none; }
+.sched summary::before { content: '▸ '; }
+.sched[open] summary::before { content: '▾ '; }
+.sched-list { display: flex; flex-direction: column; gap: .35rem; margin: .5rem 0; }
+.sched-row { display: flex; align-items: center; gap: .5rem; padding: .45rem .55rem; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--border); font-size: .8rem; }
+.sched-row.off { opacity: .5; }
+.sched-row .sched-text { flex: 1; min-width: 0; cursor: pointer; }
+.sched-row .sched-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.sched-row .sched-days { display: block; font-size: .7rem; color: var(--ink-dim); }
+.sched-row button { border: none; background: none; color: var(--ink-dim); cursor: pointer; font-size: .95rem; padding: .1rem .3rem; }
+.sched-form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.sched-form select, .sched-form input[type=time] {
+  font: 500 .8rem var(--font-ui); color: var(--ink); background: var(--surface-hi);
+  border: 1px solid var(--border); border-radius: 8px; padding: .35rem .4rem; }
+.sched-form .sched-daypick { display: flex; gap: .2rem; width: 100%; }
+.sched-form .sched-daypick label { flex: 1; text-align: center; font-size: .7rem; font-weight: 700;
+  padding: .3rem 0; border-radius: 7px; border: 1px solid var(--border); cursor: pointer; color: var(--ink-dim); }
+.sched-form .sched-daypick input { display: none; }
+.sched-form .sched-daypick label:has(input:checked) { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.sched-form .sched-actions { display: flex; gap: .4rem; width: 100%; }
+.sched-form .sched-actions button { flex: 1; padding: .4rem; border-radius: 8px; font: 600 .78rem var(--font-ui); cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--ink); }
+.sched-form .sched-actions button[type=submit] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.sched-error { width: 100%; font-size: .72rem; color: var(--danger); }
 </style>
 
 <div class="glass lights-card" id="lights-card">
   <p class="section-head">Lights</p>
   <div class="lights-grid" id="lights-grid"><div class="lights-empty">Loading…</div></div>
+
+  <details class="sched" id="sched">
+    <summary>Schedules</summary>
+    <div class="sched-list" id="sched-list"></div>
+    <form class="sched-form" id="sched-form">
+      <select name="light_id" aria-label="Light">
+        {% for id, name in light_names.items() %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+      </select>
+      <select name="action" aria-label="Turn">
+        <option value="on">on</option>
+        <option value="off">off</option>
+      </select>
+      <input type="time" name="time" required aria-label="Time">
+      <div class="sched-daypick">
+        {% for d in ['M','T','W','T','F','S','S'] %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}">{{ d }}</label>{% endfor %}
+      </div>
+      <div class="sched-actions">
+        <button type="button" id="sched-cancel" hidden>Cancel</button>
+        <button type="submit" id="sched-save">Add schedule</button>
+      </div>
+      <div class="sched-error" id="sched-error" hidden></div>
+    </form>
+  </details>
 </div>
 
 <script>
@@ -78,5 +130,86 @@
   refresh();
   setInterval(() => { if (!document.hidden) refresh(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+})();
+
+(function () {
+  const list = document.getElementById('sched-list');
+  const form = document.getElementById('sched-form');
+  const lightSelect = form.elements.light_id;
+  const saveBtn = document.getElementById('sched-save');
+  const cancelBtn = document.getElementById('sched-cancel');
+  const errorBox = document.getElementById('sched-error');
+  const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  let editingId = null;
+  let lightNames = {};
+
+  function daysText(days) {
+    const key = days.join(',');
+    if (key === '0,1,2,3,4,5,6') return 'Every day';
+    if (key === '0,1,2,3,4') return 'Weekdays';
+    if (key === '5,6') return 'Weekends';
+    return days.map(d => DAY_NAMES[d]).join(', ');
+  }
+
+  function render(data) {
+    lightNames = data.lights;
+    list.innerHTML = '';
+    for (const s of data.schedules) list.appendChild(row(s));
+    document.querySelector('#sched summary').textContent = 'Schedules' + (data.schedules.length ? ' (' + data.schedules.length + ')' : '');
+  }
+
+  function row(s) {
+    const r = document.createElement('div');
+    r.className = 'sched-row' + (s.enabled ? '' : ' off');
+    r.innerHTML = '<input type="checkbox" aria-label="Enabled"><span class="sched-text"><span class="sched-time"></span> <span class="sched-what"></span><span class="sched-days"></span></span><button type="button" aria-label="Delete">×</button>';
+    r.querySelector('.sched-time').textContent = s.time;
+    r.querySelector('.sched-what').textContent = (lightNames[s.light_id] || s.light_id) + ' ' + s.action;
+    r.querySelector('.sched-days').textContent = daysText(s.days);
+    const box = r.querySelector('input');
+    box.checked = s.enabled;
+    box.addEventListener('change', () => post('/schedules/' + s.id + '/toggle'));
+    r.querySelector('button').addEventListener('click', () => post('/schedules/' + s.id + '/delete'));
+    r.querySelector('.sched-text').addEventListener('click', () => startEdit(s));
+    return r;
+  }
+
+  function startEdit(s) {
+    editingId = s.id;
+    lightSelect.value = s.light_id;
+    form.elements.action.value = s.action;
+    form.elements.time.value = s.time;
+    for (const box of form.querySelectorAll('[name=days]')) box.checked = s.days.length < 7 && s.days.includes(Number(box.value));
+    // The desktop page replaces <select>s with styled widgets that must be told about value changes.
+    if (typeof syncCustomSelect === 'function') { syncCustomSelect(lightSelect); syncCustomSelect(form.elements.action); }
+    saveBtn.textContent = 'Save changes';
+    cancelBtn.hidden = false;
+  }
+
+  function resetForm() {
+    editingId = null;
+    form.elements.time.value = '';
+    for (const box of form.querySelectorAll('[name=days]')) box.checked = false;
+    saveBtn.textContent = 'Add schedule';
+    cancelBtn.hidden = true;
+  }
+
+  function post(url, body) {
+    errorBox.hidden = true;
+    return fetch(url, { method: 'POST', body })
+      .then(r => r.json().then(data => {
+        if (!r.ok) throw new Error(data.error || 'Could not save');
+        render(data);
+      }))
+      .catch(e => { errorBox.textContent = e.message; errorBox.hidden = false; throw e; });
+  }
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const url = editingId ? '/schedules/' + editingId + '/edit' : '/schedules';
+    post(url, new FormData(form)).then(resetForm).catch(() => {});
+  });
+  cancelBtn.addEventListener('click', resetForm);
+
+  fetch('/schedules').then(r => r.json()).then(render).catch(() => {});
 })();
 </script>
