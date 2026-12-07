@@ -90,7 +90,9 @@ The dashboard (desktop sidebar and top of the mobile view) has a **Lights** card
    ```
    KASA_USERNAME=you@example.com
    KASA_PASSWORD=yourpassword
+   REMOTE_NAME=Your Remote Name
    ```
+   `REMOTE_NAME` is only needed for `remote_lights.py`: the start of the Bluetooth remote's input device name (see `/sys/class/input/event*/device/name`).
 3. Install the extra packages: `pip install tinytuya "python-kasa==0.7.7" "cryptography>=42"` (0.7.7 is the newest python-kasa for Python 3.9).
 
 ## Security
